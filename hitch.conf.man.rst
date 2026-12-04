@@ -260,6 +260,30 @@ after retrieval.
 
 Default is off.
 
+ocsp-expired-policy = soft|reject
+---------------------------------
+
+Policy for a stapled OCSP response whose validity interval has ended.
+
+``soft`` (the default) logs a warning once for the certificate and omits
+the expired staple. The TLS handshake continues without OCSP stapling, so
+the client can perform its own OCSP checking.
+
+``reject`` fails the TLS handshake with a fatal alert, disconnecting the
+client instead of serving a stale revocation status.
+
+The validity interval is taken from the OCSP ``thisUpdate`` and
+``nextUpdate`` fields. When ``nextUpdate`` is absent,
+``thisUpdate + ocsp-refresh-interval`` is used as the local freshness
+deadline. Expiry is decided exclusively through Hitch's injectable logical
+clock; tests can advance that clock to the exact boundary.
+
+ocsp-expired-disconnect = on|off
+--------------------------------
+
+Boolean alias for ``ocsp-expired-policy``. ``on`` selects ``reject`` and
+``off`` selects ``soft``.
+
 
 pem-file = <string>
 -------------------

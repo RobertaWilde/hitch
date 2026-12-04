@@ -78,6 +78,7 @@ struct sslctx_s {
 	char			*staple_fn;
 	X509			*x509;
 	ev_stat			*ev_staple;
+	int			ocsp_expiry_warned;
 	struct sni_name_head	sni_list;
 	UT_hash_handle		hh;
 };

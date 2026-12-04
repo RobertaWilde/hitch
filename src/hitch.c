@@ -885,6 +885,7 @@ sctx_free(sslctx *sc, sni_name **sn_tab)
 	if (sc == NULL)
 		return;
 
+	HOCSP_table_detach(sc);
 	HOCSP_free(&sc->staple);
 
 	if (sn_tab != NULL)
@@ -1151,6 +1152,12 @@ make_ctx_fr(const struct cfg_cert_file *cf, const struct frontend *fr,
 	}
 
 	if (load_cert_ctx(sc) != 0) {
+		EVP_PKEY_free(pkey);
+		sctx_free(sc, NULL);
+		return (NULL);
+	}
+
+	if (HOCSP_table_attach(sc) != 0) {
 		EVP_PKEY_free(pkey);
 		sctx_free(sc, NULL);
 		return (NULL);

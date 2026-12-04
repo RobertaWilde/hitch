@@ -94,6 +94,8 @@ char input_line[512];
 "ocsp-connect-tmo"		{ return (TOK_OCSP_CONN_TMO); }
 "ocsp-refresh-interval"		{ return (TOK_OCSP_REFRESH_INTERVAL); }
 "ocsp-dir"			{ return (TOK_OCSP_DIR); }
+"ocsp-expired-policy"		{ return (TOK_OCSP_EXPIRED_POLICY); }
+"ocsp-expired-disconnect"	{ return (TOK_OCSP_EXPIRED_DISCONNECT); }
 "pem-dir"			{ return (TOK_PEM_DIR); }
 "pem-dir-glob"			{ return (TOK_PEM_DIR_GLOB); }
 "session-cache"	 		{ return (TOK_SESSION_CACHE); }

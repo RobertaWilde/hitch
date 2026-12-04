@@ -4,6 +4,20 @@ List of changes
 This file contains the running log of changes applied to each released hitch
 version.
 
+UNRELEASED
+----------
+
+* Added a certificate-to-OCSP-staple validity table with logical-clock
+  expiry checks, inclusive exact-boundary handling, and thread-safe
+  snapshot replacement.
+* Added ``ocsp-expired-policy = soft|reject`` and the
+  ``ocsp-expired-disconnect`` boolean alias. The default soft policy
+  logs a warning and omits an expired staple while keeping the TLS
+  handshake alive; ``reject`` fails the handshake.
+* Added deterministic table/performance/concurrency tests and
+  ``test44-ocsp-validity.sh`` covering configuration compatibility,
+  missing staples, invalid signatures and runtime soft/reject behavior.
+
 hitch-1.8.1 (2026-12-01)
 ------------------------
 

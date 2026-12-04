@@ -259,5 +259,11 @@ asn1_gentime_parse(const ASN1_GENERALIZEDTIME *d) {
 	if (asn1_generalizedtime_to_tm(&tm, d) == 0)
 		return (-1.0);
 
-	return (double) (mktime(&tm));
+	long days = date_to_julian(tm.tm_year + 1900, tm.tm_mon + 1,
+	    tm.tm_mday) - date_to_julian(1970, 1, 1);
+
+	return ((double) days * 86400.0 +
+	    (double) tm.tm_hour * 3600.0 +
+	    (double) tm.tm_min * 60.0 +
+	    (double) tm.tm_sec);
 }

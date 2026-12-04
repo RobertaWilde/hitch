@@ -1,11 +1,14 @@
 sbin_PROGRAMS = hitch
-noinst_LIBRARIES = libcfg.a libforeign.a
+noinst_LIBRARIES = libcfg.a libforeign.a libocsp_table.a
+check_PROGRAMS = ocsp_table_test
 
 EXTRA_DIST = \
 	$(top_srcdir)/src/tests/hitch_test.sh \
 	$(top_srcdir)/src/tests/test*.sh \
 	$(top_srcdir)/src/tests/certs/* \
-	$(top_srcdir)/src/tests/configs/default.cfg
+	$(top_srcdir)/src/tests/configs/default.cfg \
+	$(top_srcdir)/src/tests/ocsp_table_test.c \
+	$(top_srcdir)/src/tests/test44-ocsp-validity.sh
 
 AM_CFLAGS = $(HITCH_CFLAGS)
 AM_YFLAGS = -d -t
@@ -13,7 +16,7 @@ AM_YFLAGS = -d -t
 TESTS_ENVIRONMENT = \
 	TESTDIR=$(abs_srcdir)/tests/; export TESTDIR; \
 	PATH=$$TESTDIR:$(abs_builddir):$(abs_builddir)/util:$$PATH; export PATH;
-TESTS = @SH_TESTS@
+TESTS = @SH_TESTS@ ocsp_table_test
 TEST_EXTENSIONS = .sh
 
 nobase_noinst_HEADERS = \
@@ -22,6 +25,7 @@ nobase_noinst_HEADERS = \
 	hssl_locks.h \
 	logging.h \
 	ocsp.h \
+	ocsp_table.h \
 	proxyv2.h \
 	ringbuffer.h \
 	shctx.h \
@@ -60,6 +64,14 @@ libforeign_a_SOURCES = \
 	foreign/vsb.c \
 	foreign/vsa.c
 
+libocsp_table_a_SOURCES = \
+	ocsp_table.c
+
+ocsp_table_test_SOURCES = \
+	tests/ocsp_table_test.c
+ocsp_table_test_LDADD = \
+	libocsp_table.a
+
 
 hitch_SOURCES = \
 	configuration.c \
@@ -83,7 +95,8 @@ hitch_LDADD = \
 	$(EV_LIBS) \
 	$(RT_LIBS) \
 	libcfg.a \
-	libforeign.a
+	libforeign.a \
+	libocsp_table.a
 
 if USE_SHCTX
 hitch_CFLAGS += -Iebtree

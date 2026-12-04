@@ -15,9 +15,18 @@ typedef struct ocspquery_s {
 	/*  */
 } ocspquery;
 
+typedef struct ocsp_validity_s {
+	double		this_update;
+	double		next_update;
+	int		cert_status;
+	int		reason;
+} ocsp_validity;
+
 void HOCSP_free(sslstaple **staple);
 int HOCSP_init_resp(sslctx *sc, OCSP_RESPONSE *resp);
-int HOCSP_verify(sslctx *sc, OCSP_RESPONSE *resp, double *nextupd);
+int HOCSP_verify(sslctx *sc, OCSP_RESPONSE *resp, ocsp_validity *validity);
+int HOCSP_table_attach(sslctx *sc);
+void HOCSP_table_detach(sslctx *sc);
 
 char * HOCSP_fn(const char *certfn);
 int HOCSP_init_file(const char *ocspfn, sslctx *sc, int is_cached);

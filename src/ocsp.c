@@ -37,11 +37,95 @@
 #include "logging.h"
 #include "hitch.h"
 #include "ocsp.h"
+#include "ocsp_table.h"
 #include "configuration.h"
 
 /* hitch.c */
 extern hitch_config *CONFIG;
 extern struct ev_loop *loop;
+
+#ifndef OPENSSL_NO_TLSEXT
+int HOCSP_staple_cb(SSL *ssl, void *priv);
+#endif
+
+static ocsp_table *hocsp_table_instance;
+
+static double
+hocsp_logical_clock(void *cookie)
+{
+	(void) cookie;
+	return (Time_now());
+}
+
+static ocsp_table *
+HOCSP_table_global(void)
+{
+	if (hocsp_table_instance == NULL) {
+		hocsp_table_instance = HOCSP_table_new(hocsp_logical_clock,
+		    NULL);
+		AN(hocsp_table_instance);
+	}
+	return (hocsp_table_instance);
+}
+
+int
+HOCSP_table_attach(sslctx *sc)
+{
+	CHECK_OBJ_NOTNULL(sc, SSLCTX_MAGIC);
+	if (HOCSP_table_ensure(HOCSP_table_global(), sc->filename) != 0)
+		return (1);
+
+#ifndef OPENSSL_NO_TLSEXT
+	if (SSL_CTX_set_tlsext_status_cb(sc->ctx, HOCSP_staple_cb) != 1) {
+		ERR("{core} Error configuring OCSP status callback for %s\n",
+		    sc->filename);
+		(void) HOCSP_table_release(hocsp_table_instance,
+		    sc->filename);
+		return (1);
+	}
+	if (SSL_CTX_set_tlsext_status_arg(sc->ctx, sc) != 1) {
+		ERR("{core} Error setting OCSP status callback argument "
+		    "for %s\n", sc->filename);
+		(void) HOCSP_table_release(hocsp_table_instance,
+		    sc->filename);
+		return (1);
+	}
+#endif
+	return (0);
+}
+
+void
+HOCSP_table_detach(sslctx *sc)
+{
+	if (sc == NULL || sc->filename == NULL ||
+	    hocsp_table_instance == NULL)
+		return;
+	(void) HOCSP_table_release(hocsp_table_instance, sc->filename);
+}
+
+static void
+hocsp_table_publish(sslctx *sc, const sslstaple *staple,
+    const ocsp_validity *validity)
+{
+	ocsp_staple_info info;
+
+	CHECK_OBJ_NOTNULL(sc, SSLCTX_MAGIC);
+	CHECK_OBJ_NOTNULL(staple, SSLSTAPLE_MAGIC);
+
+	memset(&info, 0, sizeof(info));
+	info.response = staple->staple;
+	info.response_len = (size_t) staple->len;
+	info.valid_from = validity->this_update;
+	info.valid_until = validity->next_update;
+	info.cert_status = validity->cert_status;
+	info.reason = validity->reason;
+	info.reported_state = OCSP_BINDING_GOOD;
+
+	if (HOCSP_table_publish(HOCSP_table_global(), sc->filename, &info) != 0)
+		ERR("{ocsp} Unable to update binding table for cert %s\n",
+		    sc->filename);
+	sc->ocsp_expiry_warned = 0;
+}
 
 void
 HOCSP_free(sslstaple **staple)
@@ -55,13 +139,14 @@ HOCSP_free(sslstaple **staple)
 
 
 int
-HOCSP_verify(sslctx *sc, OCSP_RESPONSE *resp, double *nextupd)
+HOCSP_verify(sslctx *sc, OCSP_RESPONSE *resp, ocsp_validity *validity)
 {
 	OCSP_BASICRESP *br = NULL;
 	X509_STORE *store;
 	STACK_OF(X509) *chain = NULL;
 	OCSP_CERTID *cid = NULL;
 	int status = -1, reason;
+	ASN1_GENERALIZEDTIME *asn_thisupd = NULL;
 	ASN1_GENERALIZEDTIME *asn_nextupd = NULL;
 	X509 *issuer;
 	int i;
@@ -109,7 +194,7 @@ HOCSP_verify(sslctx *sc, OCSP_RESPONSE *resp, double *nextupd)
 	}
 
 	if (OCSP_resp_find_status(br, cid, &status, &reason,
-		NULL, NULL, &asn_nextupd) != 1) {
+		NULL, &asn_thisupd, &asn_nextupd) != 1) {
 		ERR("{core} OCSP_resp_find_status failed: Unable to "
 		    "find OCSP response with a matching certificate id\n");
 		goto err;
@@ -124,10 +209,18 @@ HOCSP_verify(sslctx *sc, OCSP_RESPONSE *resp, double *nextupd)
 		goto err;
 	}
 
-	if (asn_nextupd != NULL)
-		*nextupd = asn1_gentime_parse(asn_nextupd);
-	else {
-		*nextupd = -1.0;
+	validity->cert_status = status;
+	validity->reason = reason;
+	validity->this_update = (asn_thisupd != NULL) ?
+	    asn1_gentime_parse(asn_thisupd) : -1.0;
+	validity->next_update = (asn_nextupd != NULL) ?
+	    asn1_gentime_parse(asn_nextupd) : -1.0;
+
+	if (validity->next_update < 0.0 &&
+	    validity->this_update > 0.0 &&
+	    CONFIG->OCSP_REFRESH_INTERVAL > 0) {
+		validity->next_update = validity->this_update +
+		    CONFIG->OCSP_REFRESH_INTERVAL;
 	}
 
 	OCSP_CERTID_free(cid);
@@ -146,27 +239,64 @@ err:
 int
 HOCSP_staple_cb(SSL *ssl, void *priv)
 {
-	sslstaple *staple;
-	unsigned char *buf;
-	CAST_OBJ_NOTNULL(staple, priv, SSLSTAPLE_MAGIC);
+	sslctx *sc;
+	ocsp_check check;
+	int rc;
 
-	if (staple->nextupd != -1 &&
-	    staple->nextupd < Time_now()) {
+	CAST_OBJ_NOTNULL(sc, priv, SSLCTX_MAGIC);
+	memset(&check, 0, sizeof(check));
+	rc = HOCSP_table_check(HOCSP_table_global(), sc->filename,
+	    -1.0, &check);
+	if (rc != 0) {
+		ERR("{ocsp} Unable to evaluate OCSP binding for cert %s\n",
+		    sc->filename);
 		return (SSL_TLSEXT_ERR_NOACK);
 	}
 
-	/* SSL_set_tlsext_status_ocsp_resp will issue a free() on the
-	 * provided input, so we need to pass a copy. */
-	buf = malloc(staple->len);
-	AN(buf);
-	memcpy(buf, staple->staple, staple->len);
+	if (check.state == OCSP_BINDING_GOOD) {
+		if (SSL_set_tlsext_status_ocsp_resp(ssl,
+		    check.response, check.response_len) == 1)
+			return (SSL_TLSEXT_ERR_OK);
+		free(check.response);
+		return (SSL_TLSEXT_ERR_NOACK);
+	}
 
-	if (SSL_set_tlsext_status_ocsp_resp(ssl,
-		buf, staple->len) == 1)
-		return (SSL_TLSEXT_ERR_OK);
-	else
-		free(buf);
+	if (check.state == OCSP_BINDING_EXPIRED ||
+	    check.state == OCSP_BINDING_NOT_YET_VALID) {
+		if (!sc->ocsp_expiry_warned) {
+			ERR("{ocsp} OCSP staple for cert %s is %s "
+			    "(valid_from=%.3f, valid_until=%.3f); "
+			    "policy=%s\n",
+			    sc->filename,
+			    HOCSP_binding_state_str(check.state),
+			    check.valid_from, check.valid_until,
+			    CONFIG->OCSP_EXPIRED_POLICY ==
+			    OCSP_EXPIRY_POLICY_REJECT ?
+			    "reject-handshake" : "warn-and-continue");
+			sc->ocsp_expiry_warned = 1;
+		}
+		HOCSP_check_clear(&check);
+		if (CONFIG->OCSP_EXPIRED_POLICY ==
+		    OCSP_EXPIRY_POLICY_REJECT)
+			return (SSL_TLSEXT_ERR_ALERT_FATAL);
+		return (SSL_TLSEXT_ERR_NOACK);
+	}
 
+	if (check.state == OCSP_BINDING_INVALID) {
+		ERR("{ocsp} Refusing invalid OCSP staple for cert %s\n",
+		    sc->filename);
+		HOCSP_check_clear(&check);
+		return (SSL_TLSEXT_ERR_NOACK);
+	}
+
+	if (check.state == OCSP_BINDING_REVOKED) {
+		ERR("{ocsp} OCSP staple reports certificate %s as revoked "
+		    "(reason=%d)\n", sc->filename, check.reason);
+		HOCSP_check_clear(&check);
+		return (SSL_TLSEXT_ERR_ALERT_FATAL);
+	}
+
+	HOCSP_check_clear(&check);
 	return (SSL_TLSEXT_ERR_NOACK);
 }
 #endif
@@ -176,8 +306,11 @@ int
 HOCSP_init_resp(sslctx *sc, OCSP_RESPONSE *resp)
 {
 	sslstaple *staple = NULL;
+	ocsp_validity validity;
 	int len, i;
 	unsigned char *tmp, *buf;
+
+	memset(&validity, 0, sizeof(validity));
 
 	i = OCSP_response_status(resp);
 	if (i != OCSP_RESPONSE_STATUS_SUCCESSFUL) {
@@ -202,21 +335,16 @@ HOCSP_init_resp(sslctx *sc, OCSP_RESPONSE *resp)
 	staple->staple = buf;
 	staple->len = len;
 
-	if (HOCSP_verify(sc, resp, &staple->nextupd) != 0) {
+	if (HOCSP_verify(sc, resp, &validity) != 0) {
 		goto err;
 	}
 
-	if (!SSL_CTX_set_tlsext_status_cb(sc->ctx, HOCSP_staple_cb)) {
-		ERR("Error configuring status callback.\n");
-		goto err;
-	} else if (!SSL_CTX_set_tlsext_status_arg(sc->ctx, staple)) {
-		ERR("Error setting status callback argument.\n");
-		goto err;
-	}
+	staple->nextupd = validity.next_update;
 
 	if (sc->staple != NULL)
 		HOCSP_free(&sc->staple);
 	sc->staple = staple;
+	hocsp_table_publish(sc, staple, &validity);
 	return (0);
 
 err:

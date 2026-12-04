@@ -49,6 +49,9 @@ typedef enum {
 	(TLSv1_0_PROTO | TLSv1_1_PROTO | DEFAULT_TLS_PROTOS)
 #define SSL_OPTION_PROTOS (SSLv3_PROTO | TLS_OPTION_PROTOS)
 
+#define OCSP_EXPIRY_POLICY_SOFT		0
+#define OCSP_EXPIRY_POLICY_REJECT	1
+
 typedef enum {
 	SSL_SERVER,
 	SSL_CLIENT
@@ -152,6 +155,7 @@ struct __hitch_config {
 	double			OCSP_RESP_TMO;
 	double			OCSP_CONN_TMO;
 	int			OCSP_REFRESH_INTERVAL;
+	int			OCSP_EXPIRED_POLICY;
 	char 			*DEBUG_LISTEN_ADDR;
 #ifdef TCP_FASTOPEN_WORKS
 	int			TFO;

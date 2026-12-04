@@ -129,6 +129,36 @@ library for more information).
 
 
 
+## OCSP staple validity and expired policy
+
+Hitch keeps an internal certificate-to-staple table containing the
+certificate, DER OCSP response, validity interval and derived state.
+The table is updated when a response is loaded from a file or fetched by
+the OCSP refresh process, and handshake validation reads an immutable
+snapshot under a reader/writer lock.
+
+By default, an expired response is not sent. Hitch logs a warning once
+per certificate and continues the TLS handshake without the staple:
+
+	ocsp-expired-policy = soft
+
+Set the policy to `reject` to abort the handshake with a fatal alert when
+the current staple is at or past its validity boundary:
+
+	ocsp-expired-policy = reject
+
+The boolean form `ocsp-expired-disconnect = on` is equivalent to
+`ocsp-expired-policy = reject`; `off` restores the default soft behavior.
+
+The validity boundary uses the OCSP `nextUpdate` time. If the response
+does not include `nextUpdate`, Hitch uses `thisUpdate` plus
+`ocsp-refresh-interval` as the local deadline. The exact boundary is
+inclusive: a logical clock equal to the deadline is treated as expired.
+Signature verification failures prevent a response from being installed
+as a good staple; failed refreshes retain the previous usable snapshot
+when one exists.
+
+
 ## OCSP stapling from manually pre-loaded files
 
 Hitch also has support for stapling of OCSP responses loaded from

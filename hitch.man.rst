@@ -210,6 +210,18 @@ comma-separated tokens.
 Set OCSP staple cache directory This enables automated retrieval and
 stapling of OCSP responses (Default: "/var/lib/hitch/")
 
+``--ocsp-expired-policy=soft|reject``
+-------------------------------------
+
+Control expired OCSP staple handling. ``soft`` warns and omits the stale
+staple while continuing the handshake (default); ``reject`` aborts the
+handshake.
+
+``--ocsp-expired-disconnect[=on|off]``
+---------------------------------------
+
+Boolean alias for ``--ocsp-expired-policy=reject`` when enabled.
+
 ``--backend-connect-timeout=SECS``
 ----------------------------------
 

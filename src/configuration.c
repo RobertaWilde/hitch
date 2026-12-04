@@ -27,6 +27,7 @@
 #include <limits.h>
 
 #include "configuration.h"
+#include "ocsp_table.h"
 #include "foreign/miniobj.h"
 #include "foreign/vas.h"
 #include "foreign/vsb.h"
@@ -70,6 +71,7 @@
 #define CFG_PARAM_BACKEND_CONNECT_TIMEOUT 48174
 #define CFG_SSL_HANDSHAKE_TIMEOUT "ssl-handshake-timeout"
 #define CFG_PARAM_SSL_HANDSHAKE_TIMEOUT 48175
+#define CFG_PARAM_OCSP_EXPIRED_POLICY 48176
 #define CFG_RECV_BUFSIZE "recv-bufsize"
 #define CFG_SEND_BUFSIZE "send-bufsize"
 #define CFG_LOG_FILENAME "log-filename"
@@ -79,6 +81,8 @@
 #define CFG_PIDFILE "pidfile"
 #define CFG_SNI_NOMATCH_ABORT "sni-nomatch-abort"
 #define CFG_OCSP_DIR "ocsp-dir"
+#define CFG_OCSP_EXPIRED_POLICY "ocsp-expired-policy"
+#define CFG_OCSP_EXPIRED_DISCONNECT "ocsp-expired-disconnect"
 #define CFG_TLS_PROTOS "tls-protos"
 #define CFG_PARAM_TLS_PROTOS 11018
 #define CFG_DBG_LISTEN "dbg-listen"
@@ -223,6 +227,7 @@ config_new(void)
 	r->OCSP_RESP_TMO		= 10.0;
 	r->OCSP_CONN_TMO		= 4.0;
 	r->OCSP_REFRESH_INTERVAL	= 1800;
+	r->OCSP_EXPIRED_POLICY		= OCSP_EXPIRY_POLICY_SOFT;
 	r->CLIENT_VERIFY		= SSL_VERIFY_NONE;
 	r->CLIENT_VERIFY_CA		= NULL;
 #ifdef TCP_FASTOPEN_WORKS
@@ -1103,6 +1108,22 @@ config_param_validate(const char *k, char *v, hitch_config *cfg,
 		r = config_param_val_bool(v, &cfg->SNI_NOMATCH_ABORT);
 	} else if (strcmp(k, CFG_OCSP_DIR) == 0) {
 		config_assign_str(&cfg->OCSP_DIR, v);
+	} else if (strcmp(k, CFG_OCSP_EXPIRED_POLICY) == 0) {
+		int policy;
+
+		if (HOCSP_expiry_policy_parse(v, &policy) == 0) {
+			config_error_set("Invalid '%s' option '%s': expected "
+			    "'soft' or 'reject'", CFG_OCSP_EXPIRED_POLICY, v);
+			r = 0;
+		} else {
+			cfg->OCSP_EXPIRED_POLICY = policy;
+		}
+	} else if (strcmp(k, CFG_OCSP_EXPIRED_DISCONNECT) == 0) {
+		int disconnect = 0;
+
+		config_param_val_bool(v, &disconnect);
+		cfg->OCSP_EXPIRED_POLICY = disconnect ?
+		    OCSP_EXPIRY_POLICY_REJECT : OCSP_EXPIRY_POLICY_SOFT;
 #ifdef TCP_FASTOPEN_WORKS
 	} else if (strcmp(k, CFG_TFO) == 0) {
 		config_param_val_bool(v, &cfg->TFO);
@@ -1502,6 +1523,11 @@ config_print_usage_fd(char *prog, FILE *out)
 	fprintf(out, "\t\tThis enables automated retrieval and stapling\n"
 	    "\t\tof OCSP responses\n");
 	fprintf(out, "\t\t(Default: \"%s\")\n", config_disp_str(cfg->OCSP_DIR));
+	fprintf(out, "\t--ocsp-expired-policy=soft|reject\n");
+	fprintf(out, "\t\tsoft: warn and omit expired staple, keep the\n"
+	    "\t\tTLS handshake (default); reject: abort the handshake\n");
+	fprintf(out, "\t--ocsp-expired-disconnect[=on|off]\n");
+	fprintf(out, "\t\tAlias for ocsp-expired-policy=reject when on\n");
 	fprintf(out, "\n");
 	fprintf(out, "\t-t  --test\n");
 	fprintf(out, "\t\tTest configuration and exit\n");
@@ -1624,6 +1650,10 @@ config_parse_cli(int argc, char **argv, hitch_config *cfg)
 		{ CFG_ALPN_PROTOS, 1, NULL, CFG_PARAM_ALPN_PROTOS },
 		{ CFG_SNI_NOMATCH_ABORT, 2, NULL, 1 },
 		{ CFG_OCSP_DIR, 1, NULL, 'o' },
+		{ CFG_OCSP_EXPIRED_POLICY, 1, NULL,
+		  CFG_PARAM_OCSP_EXPIRED_POLICY },
+		{ CFG_OCSP_EXPIRED_DISCONNECT, 2, NULL,
+		  1 },
 		{ CFG_TLS_PROTOS, 1, NULL, CFG_PARAM_TLS_PROTOS },
 		{ CFG_DBG_LISTEN, 1, NULL, CFG_PARAM_DBG_LISTEN },
 		{ CFG_BACKEND_CONNECT_TIMEOUT, 1, NULL,
@@ -1721,6 +1751,7 @@ CFG_ARG('r', CFG_CHROOT);
 CFG_ARG('u', CFG_USER);
 CFG_ARG('g', CFG_GROUP);
 CFG_ARG('o', CFG_OCSP_DIR);
+CFG_ARG(CFG_PARAM_OCSP_EXPIRED_POLICY, CFG_OCSP_EXPIRED_POLICY);
 CFG_BOOL('O', CFG_PREFER_SERVER_CIPHERS);
 CFG_BOOL('q', CFG_QUIET);
 CFG_ARG('l', CFG_LOG_FILENAME);
